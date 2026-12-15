@@ -82,10 +82,14 @@ internal fun SemanticNode(
         0f
     }
     val transform = with(effects) { modifier.transform(node, position, progress, interaction) }
-    val base = transform.then(if (effects.clipsShape) Modifier else Modifier.clip(shape))
-        .background(background)
-        .prismAgslEffect(surfaceShader, resourceLoader, appearance.corner, pressedForShader, colors.primary)
-        .heightIn(min = if (tile) 48.dp else 72.dp)
+    val base = if (node is PrismNode.Custom && !tile) {
+        transform
+    } else {
+        transform.then(if (effects.clipsShape) Modifier else Modifier.clip(shape))
+            .background(background)
+            .prismAgslEffect(surfaceShader, resourceLoader, appearance.corner, pressedForShader, colors.primary)
+            .heightIn(min = if (tile) 48.dp else 72.dp)
+    }
     val dualTargetToggle = !tile && node is PrismNode.Toggle && node.onSecondaryDetail != null
     val semanticModifier = when {
         node is PrismNode.Action -> base.clickable(
@@ -131,6 +135,7 @@ internal fun SemanticNode(
                         Modifier.fillMaxWidth().then(if (tile) Modifier.fillMaxHeight() else Modifier),
                         root = true,
                         dualTargetToggle = dualTargetToggle,
+                        tile = tile,
                     )
                 }
             }
@@ -155,9 +160,10 @@ private fun RenderSlot(
     slot: SlotTree, node: PrismNode, appearance: PrismAppearance, controlStyle: ControlStyle,
     controlRecipe: ControlRecipe?,
     modifier: Modifier, root: Boolean = false, dualTargetToggle: Boolean = false,
+    tile: Boolean = false,
 ) {
     if (slot is SlotTree.Leaf) {
-        SemanticLeaf(slot, node, appearance, controlStyle, controlRecipe, modifier, dualTargetToggle)
+        SemanticLeaf(slot, node, appearance, controlStyle, controlRecipe, modifier, dualTargetToggle, tile)
         return
     }
     slot as SlotTree.Branch
@@ -172,6 +178,7 @@ private fun RenderSlot(
                     child, node, appearance, controlStyle, controlRecipe,
                     if (child.weight > 0f) Modifier.weight(child.weight) else Modifier,
                     dualTargetToggle = dualTargetToggle,
+                    tile = tile,
                 )
             }
         }
@@ -181,6 +188,7 @@ private fun RenderSlot(
                     child, node, appearance, controlStyle, controlRecipe,
                     if (child.weight > 0f) Modifier.weight(child.weight) else Modifier,
                     dualTargetToggle = dualTargetToggle,
+                    tile = tile,
                 )
             }
         }
@@ -190,6 +198,7 @@ private fun RenderSlot(
                     child, node, appearance, controlStyle, controlRecipe,
                     Modifier.align(child.alignment.composeAlignment()),
                     dualTargetToggle = dualTargetToggle,
+                    tile = tile,
                 )
             }
         }
@@ -217,6 +226,7 @@ private fun SemanticLeaf(
     controlRecipe: ControlRecipe?,
     modifier: Modifier,
     dualTargetToggle: Boolean = false,
+    tile: Boolean = false,
 ) {
     val contentModifier = if (node.kind == NodeKind.Slider || node.kind == NodeKind.Choice || dualTargetToggle) modifier
         else modifier.clearAndSetSemantics {}
@@ -229,10 +239,19 @@ private fun SemanticLeaf(
     val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
     when (slot.slot) {
         SlotKind.Icon -> {
-            val iconSize = (if (slot.size > 0f) slot.size else 24f).dp
+            val minSlotSize = (if (slot.size > 0f) slot.size else 24f).dp
             val customIcon = node.iconContent
             if (customIcon != null) {
-                Box(contentModifier.size(iconSize), contentAlignment = Alignment.Center) {
+                val maxSlotSize = if (tile) maxOf(minSlotSize, 36.dp) else maxOf(minSlotSize, 44.dp)
+                Box(
+                    contentModifier.sizeIn(
+                        minWidth = minSlotSize,
+                        minHeight = minSlotSize,
+                        maxWidth = maxSlotSize,
+                        maxHeight = maxSlotSize,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
                     customIcon()
                 }
             } else {
