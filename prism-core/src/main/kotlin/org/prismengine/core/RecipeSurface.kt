@@ -27,8 +27,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.*\nimport androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
@@ -52,6 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
+
+/** Active Prism appearance tokens exposed to hosted surfaces and [PrismNode.Custom] blocks. */
+val LocalPrismAppearance = staticCompositionLocalOf { BaselineMd3eArchetype.appearance }
+
+/** Active Prism layout recipe exposed to hosted surfaces and [PrismNode.Custom] blocks. */
+val LocalPrismRecipe = staticCompositionLocalOf { BaselineMd3eArchetype.recipe }
 
 @Composable
 fun resolvePrismColorScheme(
@@ -134,26 +139,30 @@ fun PrismRecipeSurface(
         applyPrismFonts(PrismMd3eTypography, bodyFont, displayFont)
     }
     PrismTheme(colorScheme = colors, typography = typography) {
-        CompositionLocalProvider(LocalPrismIconSpec provides iconSpec) {
-        val holder = rememberSaveableStateHolder()
-        Surface(modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
-            if (shell.sections.isNotEmpty()) {
-                val selected = shell.sections.indexOfFirst { it.id == shell.selectedSection }.coerceAtLeast(0)
-                when (recipe.shell) {
-                    ShellTopology.BottomBar, ShellTopology.FloatingCapsule ->
-                        StandardShell(shell, selected, recipe, appearance, loader) { section, padding ->
-                            holder.SaveableStateProvider(section.id) {
-                                RenderSection(section, recipe, appearance, effects, Modifier.fillMaxSize(), padding = padding, resourceLoader = loader)
+        CompositionLocalProvider(
+            LocalPrismIconSpec provides iconSpec,
+            LocalPrismAppearance provides appearance,
+            LocalPrismRecipe provides recipe,
+        ) {
+            val holder = rememberSaveableStateHolder()
+            Surface(modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
+                if (shell.sections.isNotEmpty()) {
+                    val selected = shell.sections.indexOfFirst { it.id == shell.selectedSection }.coerceAtLeast(0)
+                    when (recipe.shell) {
+                        ShellTopology.BottomBar, ShellTopology.FloatingCapsule ->
+                            StandardShell(shell, selected, recipe, appearance, loader) { section, padding ->
+                                holder.SaveableStateProvider(section.id) {
+                                    RenderSection(section, recipe, appearance, effects, Modifier.fillMaxSize(), padding = padding, resourceLoader = loader)
+                                }
                             }
+                        ShellTopology.PanoramaPivot -> PanoramaShell(shell, selected, appearance) { page, modifier, offset ->
+                            val section = shell.sections[page]
+                            RenderSection(section, recipe, appearance, effects, modifier, offset, resourceLoader = loader)
                         }
-                    ShellTopology.PanoramaPivot -> PanoramaShell(shell, selected, appearance) { page, modifier, offset ->
-                        val section = shell.sections[page]
-                        RenderSection(section, recipe, appearance, effects, modifier, offset, resourceLoader = loader)
                     }
                 }
+                SemanticOverlay(shell.overlay, recipe, appearance)
             }
-            SemanticOverlay(shell.overlay, recipe, appearance)
-        }
         }
     }
 }
@@ -215,7 +224,30 @@ private fun StandardShell(
                         scrolledContainerColor = pageBackground,
                     ),
                     actions = {
-                        if (shell.commands.isNotEmpty()) CommandMenu(shell.commands, appearance)
+                        if (shell.commands.isNotEmpty()) {
+                            val resolvedIcons = shell.commands.map { resolvePrismIcon(it.label.icon) }
+                            if (shell.commands.size <= 2 && resolvedIcons.all { it != null }) {
+                                shell.commands.forEachIndexed { idx, command ->
+                                    val icon = resolvedIcons[idx]!!
+                                    IconButton(
+                                        onClick = command.invoke,
+                                        enabled = command.enabled,
+                                        modifier = Modifier.semantics {
+                                            contentDescription = appearance.text.apply(command.title, TextScope.Button)
+                                        },
+                                    ) {
+                                        Text(
+                                            text = icon.text,
+                                            fontSize = 22.sp,
+                                            fontFamily = icon.fontFamily,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            } else {
+                                CommandMenu(shell.commands, appearance)
+                            }
+                        }
                     },
                     scrollBehavior = scroll,
                 )
@@ -690,7 +722,7 @@ internal fun RenderSection(
                             bottom = 8.dp,
                         ).semantics { heading() },
                         style = if (isGrouped) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
-                        color = if (isGrouped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -703,15 +735,24 @@ internal fun RenderSection(
                         contentType = { collection.nodes[it].kind },
                     ) { index ->
                         val node = collection.nodes[index]
-                        val container = if (!grouped) shape else {
-                            val top = if (index == 0) appearance.corner.dp else 4.dp
-                            val bottom = if (index == collection.nodes.lastIndex) appearance.corner.dp else 4.dp
+                        val isCustom = node is PrismNode.Custom
+                        val prevIsCard = index > 0 && collection.nodes[index - 1] !is PrismNode.Custom
+                        val nextIsCard = index < collection.nodes.lastIndex && collection.nodes[index + 1] !is PrismNode.Custom
+                        val container = if (!grouped || isCustom) shape else {
+                            val top = if (!prevIsCard) appearance.corner.dp else 4.dp
+                            val bottom = if (!nextIsCard) appearance.corner.dp else 4.dp
                             RoundedCornerShape(top, top, bottom, bottom)
                         }
-                        val base = Modifier.fillMaxWidth().padding(bottom = if (grouped) 2.dp else appearance.gap.dp)
+                        val bottomGap = if (grouped) {
+                            if (isCustom || !nextIsCard) appearance.gap.coerceAtLeast(10f).dp
+                            else appearance.gap.coerceAtLeast(2f).dp
+                        } else {
+                            appearance.gap.dp
+                        }
+                        val base = Modifier.fillMaxWidth().padding(bottom = bottomGap)
                         SemanticNode(
                             node, recipe.slots.getValue(node.kind), appearance,
-                            if (grouped) base.clip(container).background(MaterialTheme.colorScheme.surfaceBright) else base,
+                            if (grouped && !isCustom) base.clip(container).background(MaterialTheme.colorScheme.surfaceBright) else base,
                             NodePosition(index, collection.nodes.size, index, 0), progress, effects, shape = container,
                             controlStyle = recipe.controls,
                             controlRecipe = recipe.controlRecipe,
