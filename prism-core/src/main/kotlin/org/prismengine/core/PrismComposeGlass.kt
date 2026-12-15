@@ -355,7 +355,16 @@ internal fun PrismGlassCapsuleSurface(
                     }
                     view.invalidateOutline()
                 }
-                view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refresh() }
+                (view.tag as? View.OnLayoutChangeListener)?.let { old ->
+                    view.removeOnLayoutChangeListener(old)
+                }
+                val listener = View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+                    if (l != oldL || t != oldT || r != oldR || b != oldB) {
+                        refresh()
+                    }
+                }
+                view.tag = listener
+                view.addOnLayoutChangeListener(listener)
                 if (view.width > 0 && view.height > 0) refresh()
             },
         )
