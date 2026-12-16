@@ -389,7 +389,7 @@ private fun PrismNode.displayValue(): String? = when (this) {
 
 /** Stock uwuAOSP Plus MD3E Switch matching `SettingsSwitch.kt` verbatim. */
 @Composable
-private fun UwuNativeMd3eSwitch(
+internal fun UwuNativeMd3eSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
     enabled: Boolean,
@@ -496,19 +496,25 @@ internal fun SemanticOverlay(overlay: PrismOverlay?, recipe: LayoutRecipe, appea
             confirmButton = { TextButton(onClick = overlay.onDismiss) { Text(appearance.text.apply("关闭", TextScope.Button)) } },
         )
         is PrismOverlay.Sheet -> ModalBottomSheet(onDismissRequest = overlay.onDismiss) {
-            Text(appearance.text.apply(overlay.title, TextScope.Title), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
-            RenderSection(
-                PrismSection("overlay", overlay.title, "", listOf(overlay.collection)),
-                recipe, appearance, ExpressiveEffects, Modifier.weight(1f, fill = false),
-            )
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+                Text(appearance.text.apply(overlay.title, TextScope.Title), Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.headlineSmall)
+                RenderSection(
+                    PrismSection("overlay", overlay.title, "", listOf(overlay.collection)),
+                    recipe, appearance, ExpressiveEffects, Modifier.weight(1f, fill = false),
+                )
+            }
         }
         is PrismOverlay.Menu -> Dialog(onDismissRequest = overlay.onDismiss) {
-            Surface(shape = RoundedCornerShape(appearance.corner.dp)) {
+            Surface(shape = RoundedCornerShape(appearance.corner.dp), modifier = Modifier.imePadding()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(appearance.text.apply(overlay.title, TextScope.Title), Modifier.padding(12.dp), style = MaterialTheme.typography.titleLarge)
                     overlay.actions.forEachIndexed { index, action ->
-                        SemanticNode(action, recipe.slots.getValue(action.kind), appearance, Modifier.fillMaxWidth(),
-                            NodePosition(index, overlay.actions.size, index, 0), null, ExpressiveEffects, controlStyle = recipe.controls)
+                        SemanticNode(
+                            action, recipe.slots.getValue(action.kind), appearance, Modifier.fillMaxWidth(),
+                            NodePosition(index, overlay.actions.size, index, 0), null, ExpressiveEffects,
+                            controlStyle = recipe.controls,
+                            controlRecipe = recipe.controlRecipe,
+                        )
                     }
                 }
             }
@@ -517,7 +523,15 @@ internal fun SemanticOverlay(overlay: PrismOverlay?, recipe: LayoutRecipe, appea
             var text by rememberSaveable(overlay.title) { mutableStateOf(overlay.value) }
             AlertDialog(
                 onDismissRequest = overlay.onDismiss, title = { Text(appearance.text.apply(overlay.title, TextScope.Title)) },
-                text = { OutlinedTextField(text, { if (it.length <= 120) text = it }, singleLine = true, label = { Text(appearance.text.apply(overlay.title, TextScope.Title)) }) },
+                text = {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { if (it.length <= 120) text = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().imePadding(),
+                        label = { Text(appearance.text.apply(overlay.title, TextScope.Title)) },
+                    )
+                },
                 confirmButton = { TextButton(onClick = { overlay.onSave(text) }) { Text(appearance.text.apply("保存", TextScope.Button)) } },
                 dismissButton = { TextButton(onClick = overlay.onDismiss) { Text(appearance.text.apply("取消", TextScope.Button)) } },
             )
