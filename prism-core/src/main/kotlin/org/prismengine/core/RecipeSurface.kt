@@ -53,6 +53,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
 
+/** Exposes the active [PrismAppearance] tokens to [PrismNode.Custom] descendants inside [PrismHost]. */
+val LocalPrismAppearance = staticCompositionLocalOf { BaselineMd3eArchetype.appearance }
+
+/** Exposes the active [LayoutRecipe] to [PrismNode.Custom] descendants inside [PrismHost]. */
+val LocalPrismRecipe = staticCompositionLocalOf { BaselineMd3eArchetype.recipe }
+
 @Composable
 fun resolvePrismColorScheme(
     appearance: PrismAppearance,
@@ -134,26 +140,30 @@ fun PrismRecipeSurface(
         applyPrismFonts(PrismMd3eTypography, bodyFont, displayFont)
     }
     PrismTheme(colorScheme = colors, typography = typography) {
-        CompositionLocalProvider(LocalPrismIconSpec provides iconSpec) {
-        val holder = rememberSaveableStateHolder()
-        Surface(modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
-            if (shell.sections.isNotEmpty()) {
-                val selected = shell.sections.indexOfFirst { it.id == shell.selectedSection }.coerceAtLeast(0)
-                when (recipe.shell) {
-                    ShellTopology.BottomBar, ShellTopology.FloatingCapsule ->
-                        StandardShell(shell, selected, recipe, appearance, loader) { section, padding ->
-                            holder.SaveableStateProvider(section.id) {
-                                RenderSection(section, recipe, appearance, effects, Modifier.fillMaxSize(), padding = padding, resourceLoader = loader)
+        CompositionLocalProvider(
+            LocalPrismIconSpec provides iconSpec,
+            LocalPrismAppearance provides appearance,
+            LocalPrismRecipe provides recipe,
+        ) {
+            val holder = rememberSaveableStateHolder()
+            Surface(modifier.fillMaxSize(), color = colors.background, contentColor = colors.onBackground) {
+                if (shell.sections.isNotEmpty()) {
+                    val selected = shell.sections.indexOfFirst { it.id == shell.selectedSection }.coerceAtLeast(0)
+                    when (recipe.shell) {
+                        ShellTopology.BottomBar, ShellTopology.FloatingCapsule ->
+                            StandardShell(shell, selected, recipe, appearance, loader) { section, padding ->
+                                holder.SaveableStateProvider(section.id) {
+                                    RenderSection(section, recipe, appearance, effects, Modifier.fillMaxSize(), padding = padding, resourceLoader = loader)
+                                }
                             }
+                        ShellTopology.PanoramaPivot -> PanoramaShell(shell, selected, appearance) { page, modifier, offset ->
+                            val section = shell.sections[page]
+                            RenderSection(section, recipe, appearance, effects, modifier, offset, resourceLoader = loader)
                         }
-                    ShellTopology.PanoramaPivot -> PanoramaShell(shell, selected, appearance) { page, modifier, offset ->
-                        val section = shell.sections[page]
-                        RenderSection(section, recipe, appearance, effects, modifier, offset, resourceLoader = loader)
                     }
                 }
+                SemanticOverlay(shell.overlay, recipe, appearance)
             }
-            SemanticOverlay(shell.overlay, recipe, appearance)
-        }
         }
     }
 }
@@ -215,7 +225,30 @@ private fun StandardShell(
                         scrolledContainerColor = pageBackground,
                     ),
                     actions = {
-                        if (shell.commands.isNotEmpty()) CommandMenu(shell.commands, appearance)
+                        if (shell.commands.size == 1) {
+                            val single = shell.commands[0]
+                            val resolved = resolvePrismIcon(single.label.icon)
+                            if (resolved != null) {
+                                IconButton(
+                                    onClick = single.invoke,
+                                    enabled = single.enabled,
+                                    modifier = Modifier.semantics {
+                                        contentDescription = appearance.text.apply(single.title, TextScope.Button)
+                                    },
+                                ) {
+                                    Text(
+                                        text = resolved.text,
+                                        fontSize = 22.sp,
+                                        fontFamily = resolved.fontFamily,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            } else {
+                                CommandMenu(shell.commands, appearance)
+                            }
+                        } else if (shell.commands.isNotEmpty()) {
+                            CommandMenu(shell.commands, appearance)
+                        }
                     },
                     scrollBehavior = scroll,
                 )
@@ -678,20 +711,25 @@ internal fun RenderSection(
             top = 8.dp + padding.calculateTopPadding(), bottom = 16.dp + padding.calculateBottomPadding(),
         ),
     ) {
-        section.collections.forEach { collection ->
-            if (collection.title != null && appearance.showSectionHeading) {
+        section.collections.forEachIndexed { colIndex, collection ->
+            val hasHeading = collection.title != null && appearance.showSectionHeading
+            if (hasHeading) {
                 item(key = "${collection.id}/heading", contentType = "section-heading") {
                     val isGrouped = recipe.collectionFor(collection.role) == CollectionTopology.GroupedCards
                     Text(
-                        appearance.text.apply(collection.title, TextScope.Heading),
+                        appearance.text.apply(collection.title!!, TextScope.Heading),
                         Modifier.padding(
                             start = if (isGrouped) 8.dp else 0.dp,
-                            top = 16.dp,
+                            top = if (colIndex == 0) 8.dp else 16.dp,
                             bottom = 8.dp,
                         ).semantics { heading() },
                         style = if (isGrouped) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
-                        color = if (isGrouped) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.primary,
                     )
+                }
+            } else if (colIndex > 0) {
+                item(key = "${collection.id}/group-spacer", contentType = "group-spacer") {
+                    Spacer(Modifier.height(12.dp))
                 }
             }
             when (recipe.collectionFor(collection.role)) {
@@ -703,15 +741,21 @@ internal fun RenderSection(
                         contentType = { collection.nodes[it].kind },
                     ) { index ->
                         val node = collection.nodes[index]
-                        val container = if (!grouped) shape else {
+                        val isCustom = node is PrismNode.Custom
+                        val container = if (!grouped || isCustom) shape else {
                             val top = if (index == 0) appearance.corner.dp else 4.dp
                             val bottom = if (index == collection.nodes.lastIndex) appearance.corner.dp else 4.dp
                             RoundedCornerShape(top, top, bottom, bottom)
                         }
-                        val base = Modifier.fillMaxWidth().padding(bottom = if (grouped) 2.dp else appearance.gap.dp)
+                        val bottomGap = when {
+                            isCustom -> if (index < collection.nodes.lastIndex) 12.dp else 0.dp
+                            grouped -> 2.dp
+                            else -> appearance.gap.dp
+                        }
+                        val base = Modifier.fillMaxWidth().padding(bottom = bottomGap)
                         SemanticNode(
                             node, recipe.slots.getValue(node.kind), appearance,
-                            if (grouped) base.clip(container).background(MaterialTheme.colorScheme.surfaceBright) else base,
+                            if (grouped && !isCustom) base.clip(container).background(MaterialTheme.colorScheme.surfaceBright) else base,
                             NodePosition(index, collection.nodes.size, index, 0), progress, effects, shape = container,
                             controlStyle = recipe.controls,
                             controlRecipe = recipe.controlRecipe,
