@@ -34,20 +34,22 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -90,20 +92,60 @@ fun resolvePrismColorScheme(
         }
     }
     // Sparse per-pack role overrides always win, independently for light and dark role sets.
+    // Derive the full 48-role surface container ladder from explicit surface/background overrides
+    // so GroupedCards and floating capsules stay coherent with custom palettes.
     val roles = if (dark) appearance.darkRoles else appearance.roles
-    return remember(base, roles) {
+    return remember(base, roles, dark) {
         if (!roles.isExplicit()) {
             base
         } else {
+            val primary = roles.primary?.let(::Color) ?: base.primary
+            val onPrimary = roles.onPrimary?.let(::Color) ?: base.onPrimary
+            val background = roles.background?.let(::Color) ?: base.background
+            val onBackground = roles.onBackground?.let(::Color) ?: base.onBackground
+            val surface = roles.surface?.let(::Color) ?: base.surface
+            val onSurface = roles.onSurface?.let(::Color) ?: base.onSurface
+            val surfaceVariant = roles.surfaceVariant?.let(::Color) ?: base.surfaceVariant
+            val onSurfaceVariant = roles.onSurfaceVariant?.let(::Color) ?: base.onSurfaceVariant
+            val deriveSurfaces = roles.surface != null || roles.background != null
+            val surfaceLowest = if (deriveSurfaces) {
+                if (dark) lerp(background, Color.Black, 0.25f) else lerp(surface, Color.White, 0.65f)
+            } else base.surfaceContainerLowest
+            val surfaceLow = if (deriveSurfaces) {
+                lerp(background, surface, 0.35f)
+            } else base.surfaceContainerLow
+            val surfaceContainer = if (deriveSurfaces) {
+                lerp(background, surfaceVariant, if (dark) 0.28f else 0.30f)
+            } else base.surfaceContainer
+            val surfaceHigh = if (deriveSurfaces) {
+                lerp(surface, surfaceVariant, if (dark) 0.45f else 0.48f)
+            } else base.surfaceContainerHigh
+            val surfaceHighest = if (deriveSurfaces) {
+                lerp(surface, surfaceVariant, if (dark) 0.72f else 0.75f)
+            } else base.surfaceContainerHighest
+            val surfaceBright = if (deriveSurfaces) {
+                if (dark) lerp(surface, surfaceVariant, 0.55f) else lerp(surface, Color.White, 0.50f)
+            } else base.surfaceBright
+            val surfaceDim = if (deriveSurfaces) {
+                if (dark) background else lerp(background, surfaceVariant, 0.45f)
+            } else base.surfaceDim
             base.copy(
-                primary = roles.primary?.let(::Color) ?: base.primary,
-                onPrimary = roles.onPrimary?.let(::Color) ?: base.onPrimary,
-                background = roles.background?.let(::Color) ?: base.background,
-                onBackground = roles.onBackground?.let(::Color) ?: base.onBackground,
-                surface = roles.surface?.let(::Color) ?: base.surface,
-                onSurface = roles.onSurface?.let(::Color) ?: base.onSurface,
-                surfaceVariant = roles.surfaceVariant?.let(::Color) ?: base.surfaceVariant,
-                onSurfaceVariant = roles.onSurfaceVariant?.let(::Color) ?: base.onSurfaceVariant,
+                primary = primary,
+                onPrimary = onPrimary,
+                background = background,
+                onBackground = onBackground,
+                surface = surface,
+                onSurface = onSurface,
+                surfaceVariant = surfaceVariant,
+                onSurfaceVariant = onSurfaceVariant,
+                surfaceTint = primary,
+                surfaceBright = surfaceBright,
+                surfaceDim = surfaceDim,
+                surfaceContainerLowest = surfaceLowest,
+                surfaceContainerLow = surfaceLow,
+                surfaceContainer = surfaceContainer,
+                surfaceContainerHigh = surfaceHigh,
+                surfaceContainerHighest = surfaceHighest,
             )
         }
     }
@@ -207,10 +249,13 @@ private fun StandardShell(
     val useFloatingCapsule = count > 1 && recipe.shell == ShellTopology.FloatingCapsule
     val useDockedBar = count > 1 && recipe.shell == ShellTopology.BottomBar
     val layoutDir = LocalLayoutDirection.current
+    val density = LocalDensity.current
+    var capsuleOuterHeightPx by remember { mutableIntStateOf(0) }
+    val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
-            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection).imePadding(),
             containerColor = pageBackground,
             topBar = {
                 LargeTopAppBar(
@@ -289,15 +334,25 @@ private fun StandardShell(
                 }
             },
         ) { padding ->
+            val measuredCapsuleDp = if (capsuleOuterHeightPx > 0) {
+                with(density) { capsuleOuterHeightPx.toDp() }
+            } else {
+                navBottomInset + 88.dp
+            }
             val effectivePadding = if (useFloatingCapsule) {
                 PaddingValues(
                     start = padding.calculateStartPadding(layoutDir),
                     top = padding.calculateTopPadding(),
                     end = padding.calculateEndPadding(layoutDir),
-                    bottom = padding.calculateBottomPadding() + 88.dp,
+                    bottom = maxOf(padding.calculateBottomPadding(), measuredCapsuleDp) + 8.dp,
                 )
             } else {
-                padding
+                PaddingValues(
+                    start = padding.calculateStartPadding(layoutDir),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDir),
+                    bottom = maxOf(padding.calculateBottomPadding(), navBottomInset),
+                )
             }
             if (count <= 1) {
                 content(section, effectivePadding)
@@ -323,7 +378,9 @@ private fun StandardShell(
                     shell.onSelectSection(target.id)
                     scope.launch { pager.animateScrollToPage(idx) }
                 },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { capsuleOuterHeightPx = it.height },
             )
         }
     }
@@ -355,6 +412,7 @@ private fun NovaFloatingCapsuleBar(
     }
     val activeVisual = if (dragging) dragPreviewIndex else selected
     val latestOnSelect by rememberUpdatedState(onSelectIndex)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Box(
         modifier = modifier
@@ -374,18 +432,23 @@ private fun NovaFloatingCapsuleBar(
                 )
                 .widthIn(max = 460.dp)
                 .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
-                .pointerInput(count) {
+                .pointerInput(count, isRtl) {
                     var dragX = 0f
+                    fun indexForX(x: Float): Int {
+                        val frac = (x / barWidthPx).coerceIn(0f, 0.9999f)
+                        val directed = if (isRtl) 1f - frac else frac
+                        return (directed * count).toInt().coerceIn(0, count - 1)
+                    }
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             dragging = true
                             dragX = offset.x
-                            dragPreviewIndex = ((dragX / barWidthPx) * count).toInt().coerceIn(0, count - 1)
+                            dragPreviewIndex = indexForX(dragX)
                         },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             dragX = (dragX + dragAmount).coerceIn(0f, barWidthPx.toFloat())
-                            dragPreviewIndex = ((dragX / barWidthPx) * count).toInt().coerceIn(0, count - 1)
+                            dragPreviewIndex = indexForX(dragX)
                         },
                         onDragEnd = {
                             dragging = false
@@ -413,8 +476,13 @@ private fun NovaFloatingCapsuleBar(
                             animationSpec = tween(180),
                             label = "nova_pill_color",
                         )
+                        val unselectedColor = if (!capsuleShader.isNullOrBlank()) {
+                            colors.onSurface.copy(alpha = 0.80f)
+                        } else {
+                            colors.onSurfaceVariant
+                        }
                         val itemColor by animateColorAsState(
-                            targetValue = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
+                            targetValue = if (isSelected) colors.onPrimary else unselectedColor,
                             animationSpec = tween(180),
                             label = "nova_item_color",
                         )
@@ -455,13 +523,16 @@ private fun NovaFloatingCapsuleBar(
                     }
                 }
             }
-            // When the pack ships its own sandboxed AGSL capsule shader, render directly on a clean
-            // translucent Surface so the pack does not rely on any system-bundled glass backend.
+            // When the pack ships its own sandboxed AGSL capsule shader, render on a high-contrast
+            // translucent Surface with a subtle outline so labels remain legible even when AGSL falls back.
             if (!capsuleShader.isNullOrBlank()) {
                 Surface(
                     shape = CircleShape,
-                    color = colors.surface.copy(alpha = 0.72f),
+                    color = colors.surfaceContainerHigh.copy(alpha = 0.90f),
+                    contentColor = colors.onSurface,
+                    tonalElevation = 4.dp,
                     shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
                 ) {
                     capsuleContent()
                 }
@@ -485,6 +556,7 @@ private fun PanoramaShell(
     val pager = rememberPagerState(initialPage = if (count == 1) 0 else middle + selected) { if (count > 1) Int.MAX_VALUE else 1 }
     val scope = rememberCoroutineScope()
     val currentShell by rememberUpdatedState(shell)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     LaunchedEffect(pager, count) {
         snapshotFlow { pager.settledPage }.collect { page ->
             val section = currentShell.sections[page % count]
@@ -502,7 +574,7 @@ private fun PanoramaShell(
         if (offset != 0) pager.animateScrollToPage(page + offset)
     }
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(),
     ) {
         val rawHeader = when {
             appearance.label.isBlank() -> shell.title
@@ -514,7 +586,7 @@ private fun PanoramaShell(
         if (!hideDuplicateHeader) {
             Text(
                 headerLabel.uppercase(),
-                Modifier.padding(start = appearance.outerPadding.dp, top = 12.dp),
+                Modifier.padding(start = appearance.outerPadding.dp, end = appearance.outerPadding.dp, top = 12.dp),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.4.sp,
@@ -530,12 +602,13 @@ private fun PanoramaShell(
                 horizontalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 val displayed = if (count == 1) 1 else 2
+                val parallaxSign = if (isRtl) 1f else -1f
                 repeat(displayed) { index ->
                     val section = sections[(active + index) % count]
                     Text(
                         appearance.text.apply(section.title, TextScope.Section),
                         modifier = Modifier.heightIn(min = 48.dp).graphicsLayer {
-                            translationX = -(pager.currentPageOffsetFraction * 44.dp.toPx())
+                            translationX = parallaxSign * (pager.currentPageOffsetFraction * 44.dp.toPx())
                         }.then(if (index == 0) Modifier else Modifier.widthIn(max = 150.dp))
                             .selectable(index == 0, role = Role.Tab, onClick = {
                                 if (index != 0) scope.launch { pager.animateScrollToPage(pager.currentPage + index) }

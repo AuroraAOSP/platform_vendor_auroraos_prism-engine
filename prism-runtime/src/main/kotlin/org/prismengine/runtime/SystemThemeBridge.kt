@@ -97,7 +97,7 @@ class SystemThemeObserver(
 
     init {
         val filter = IntentFilter(PrismSystemConfig.ACTION_THEME_CHANGED)
-        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
     }
 
     fun refresh() {
