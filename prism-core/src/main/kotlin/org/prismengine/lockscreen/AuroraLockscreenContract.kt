@@ -52,6 +52,23 @@ object AuroraLockscreenContract {
     /** ARGB integer color used when [KEY_EDGE_LIGHT_COLOR_MODE] is `custom`. */
     const val KEY_EDGE_LIGHT_CUSTOM_COLOR = "aurora_ls_edge_light_custom_color"
 
+    // ---- Lockscreen Custom Signature Keys ----
+
+    /** Master toggle for the custom lockscreen signature (`1` = on, `0` = off). */
+    const val KEY_SIGNATURE_ENABLED = "aurora_ls_signature_enabled"
+
+    /** Custom signature text shown on the lockscreen (up to [MAX_SIGNATURE_LENGTH] chars). */
+    const val KEY_SIGNATURE_TEXT = "aurora_ls_signature_text"
+
+    /** Visual style of the signature (`minimal`, `glass_pill`, `italic_quote`, `accent_dot`). */
+    const val KEY_SIGNATURE_STYLE = "aurora_ls_signature_style"
+
+    /** Vertical placement of the signature (`below_widgets`, `above_clock`, `bottom_hint`). */
+    const val KEY_SIGNATURE_POSITION = "aurora_ls_signature_position"
+
+    /** Whether to continue showing the signature in low-power monochrome on AOD (`1` = on, `0` = off). */
+    const val KEY_SIGNATURE_SHOW_AOD = "aurora_ls_signature_show_aod"
+
     // ---- Shared Clock / Depth Bridge Keys (Decoupled from uwuSettingsExt) ----
 
     /** Dynamic / Penguin lockscreen clock style preset (`minimal`, `dynamic`, `bold`, `editorial`, `vertical`). */
@@ -69,6 +86,7 @@ object AuroraLockscreenContract {
     // ---- Defaults & Allowed Values ----
 
     const val MAX_WIDGET_SLOTS = 4
+    const val MAX_SIGNATURE_LENGTH = 80
     const val DEFAULT_LONG_PRESS_EDIT = true
     const val DEFAULT_WIDGETS_ENABLED = true
     const val DEFAULT_WIDGETS_SLOTS = "weather,battery,media,torch"
@@ -79,6 +97,11 @@ object AuroraLockscreenContract {
     const val DEFAULT_EDGE_LIGHT_STYLE = "pulse"
     const val DEFAULT_EDGE_LIGHT_COLOR_MODE = "prism_token"
     const val DEFAULT_EDGE_LIGHT_CUSTOM_COLOR = 0xFF64B5F6.toInt()
+    const val DEFAULT_SIGNATURE_ENABLED = false
+    const val DEFAULT_SIGNATURE_TEXT = ""
+    const val DEFAULT_SIGNATURE_STYLE = "minimal"
+    const val DEFAULT_SIGNATURE_POSITION = "below_widgets"
+    const val DEFAULT_SIGNATURE_SHOW_AOD = true
     const val DEFAULT_CLOCK_STYLE = "dynamic"
     const val DEFAULT_CLOCK_FONT = "system"
     const val DEFAULT_CLOCK_DEPTH_ENABLED = true
@@ -128,6 +151,19 @@ object AuroraLockscreenContract {
         "custom",
     )
 
+    val SIGNATURE_STYLES = listOf(
+        "minimal",
+        "glass_pill",
+        "italic_quote",
+        "accent_dot",
+    )
+
+    val SIGNATURE_POSITIONS = listOf(
+        "below_widgets",
+        "above_clock",
+        "bottom_hint",
+    )
+
     val CLOCK_STYLES = listOf(
         "minimal",
         "dynamic",
@@ -156,6 +192,11 @@ object AuroraLockscreenContract {
         KEY_EDGE_LIGHT_STYLE,
         KEY_EDGE_LIGHT_COLOR_MODE,
         KEY_EDGE_LIGHT_CUSTOM_COLOR,
+        KEY_SIGNATURE_ENABLED,
+        KEY_SIGNATURE_TEXT,
+        KEY_SIGNATURE_STYLE,
+        KEY_SIGNATURE_POSITION,
+        KEY_SIGNATURE_SHOW_AOD,
     )
 
     /** Extended list including shared clock font & depth keys. */
@@ -177,11 +218,30 @@ object AuroraLockscreenContract {
         val edgeLightStyle: String = DEFAULT_EDGE_LIGHT_STYLE,
         val edgeLightColorMode: String = DEFAULT_EDGE_LIGHT_COLOR_MODE,
         val edgeLightCustomColor: Int = DEFAULT_EDGE_LIGHT_CUSTOM_COLOR,
+        val signatureEnabled: Boolean = DEFAULT_SIGNATURE_ENABLED,
+        val signatureText: String = DEFAULT_SIGNATURE_TEXT,
+        val signatureStyle: String = DEFAULT_SIGNATURE_STYLE,
+        val signaturePosition: String = DEFAULT_SIGNATURE_POSITION,
+        val signatureShowAod: Boolean = DEFAULT_SIGNATURE_SHOW_AOD,
         val clockEnabled: Boolean = true,
         val clockStyle: String = DEFAULT_CLOCK_STYLE,
         val clockFont: String = DEFAULT_CLOCK_FONT,
         val clockDepthEnabled: Boolean = DEFAULT_CLOCK_DEPTH_ENABLED,
-    )
+    ) {
+        val effectiveSignatureText: String
+            get() = sanitizeSignature(signatureText)
+
+        val hasVisibleSignature: Boolean
+            get() = signatureEnabled && effectiveSignatureText.isNotEmpty()
+    }
+
+    fun sanitizeSignature(raw: String?): String =
+        raw.orEmpty()
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace(Regex("\n{2,}"), "\n")
+            .trim()
+            .take(MAX_SIGNATURE_LENGTH)
 
     fun parseSlots(raw: String?): List<String> {
         val parsed = raw.orEmpty()
@@ -224,6 +284,13 @@ object AuroraLockscreenContract {
         edgeLightColorMode = readString(cr, KEY_EDGE_LIGHT_COLOR_MODE, DEFAULT_EDGE_LIGHT_COLOR_MODE)
             .takeIf { it in EDGE_LIGHT_COLOR_MODES } ?: DEFAULT_EDGE_LIGHT_COLOR_MODE,
         edgeLightCustomColor = readInt(cr, KEY_EDGE_LIGHT_CUSTOM_COLOR, DEFAULT_EDGE_LIGHT_CUSTOM_COLOR),
+        signatureEnabled = readBool(cr, KEY_SIGNATURE_ENABLED, DEFAULT_SIGNATURE_ENABLED),
+        signatureText = sanitizeSignature(readRawString(cr, KEY_SIGNATURE_TEXT, DEFAULT_SIGNATURE_TEXT)),
+        signatureStyle = readString(cr, KEY_SIGNATURE_STYLE, DEFAULT_SIGNATURE_STYLE)
+            .takeIf { it in SIGNATURE_STYLES } ?: DEFAULT_SIGNATURE_STYLE,
+        signaturePosition = readString(cr, KEY_SIGNATURE_POSITION, DEFAULT_SIGNATURE_POSITION)
+            .takeIf { it in SIGNATURE_POSITIONS } ?: DEFAULT_SIGNATURE_POSITION,
+        signatureShowAod = readBool(cr, KEY_SIGNATURE_SHOW_AOD, DEFAULT_SIGNATURE_SHOW_AOD),
         clockEnabled = readBool(cr, KEY_CLOCK_ENABLED, true),
         clockStyle = readString(cr, KEY_CLOCK_STYLE, DEFAULT_CLOCK_STYLE)
             .takeIf { it in CLOCK_STYLES } ?: DEFAULT_CLOCK_STYLE,
@@ -231,6 +298,28 @@ object AuroraLockscreenContract {
             .takeIf { it in CLOCK_FONTS } ?: DEFAULT_CLOCK_FONT,
         clockDepthEnabled = readBool(cr, KEY_CLOCK_DEPTH_ENABLED, DEFAULT_CLOCK_DEPTH_ENABLED),
     )
+
+    fun resetToDefaults(context: Context) {
+        writeBool(context, KEY_LONG_PRESS_EDIT, DEFAULT_LONG_PRESS_EDIT)
+        writeBool(context, KEY_WIDGETS_ENABLED, DEFAULT_WIDGETS_ENABLED)
+        writeString(context, KEY_WIDGETS_SLOTS, DEFAULT_WIDGETS_SLOTS)
+        writeString(context, KEY_WIDGETS_STYLE, DEFAULT_WIDGETS_STYLE)
+        writeString(context, KEY_SHORTCUT_LEFT, DEFAULT_SHORTCUT_LEFT)
+        writeString(context, KEY_SHORTCUT_RIGHT, DEFAULT_SHORTCUT_RIGHT)
+        writeBool(context, KEY_EDGE_LIGHT_ENABLED, DEFAULT_EDGE_LIGHT_ENABLED)
+        writeString(context, KEY_EDGE_LIGHT_STYLE, DEFAULT_EDGE_LIGHT_STYLE)
+        writeString(context, KEY_EDGE_LIGHT_COLOR_MODE, DEFAULT_EDGE_LIGHT_COLOR_MODE)
+        writeInt(context, KEY_EDGE_LIGHT_CUSTOM_COLOR, DEFAULT_EDGE_LIGHT_CUSTOM_COLOR)
+        writeBool(context, KEY_SIGNATURE_ENABLED, DEFAULT_SIGNATURE_ENABLED)
+        writeString(context, KEY_SIGNATURE_TEXT, DEFAULT_SIGNATURE_TEXT)
+        writeString(context, KEY_SIGNATURE_STYLE, DEFAULT_SIGNATURE_STYLE)
+        writeString(context, KEY_SIGNATURE_POSITION, DEFAULT_SIGNATURE_POSITION)
+        writeBool(context, KEY_SIGNATURE_SHOW_AOD, DEFAULT_SIGNATURE_SHOW_AOD)
+        writeBool(context, KEY_CLOCK_ENABLED, true)
+        writeString(context, KEY_CLOCK_STYLE, DEFAULT_CLOCK_STYLE)
+        writeString(context, KEY_CLOCK_FONT, DEFAULT_CLOCK_FONT)
+        writeBool(context, KEY_CLOCK_DEPTH_ENABLED, DEFAULT_CLOCK_DEPTH_ENABLED)
+    }
 
     fun createStudioIntent(): Intent = Intent(ACTION_LOCKSCREEN_STUDIO).apply {
         addCategory(Intent.CATEGORY_DEFAULT)
@@ -267,5 +356,10 @@ object AuroraLockscreenContract {
     private fun readString(cr: ContentResolver, key: String, default: String): String =
         runCatching {
             Settings.Secure.getString(cr, key)?.takeIf { it.isNotBlank() } ?: default
+        }.getOrDefault(default)
+
+    private fun readRawString(cr: ContentResolver, key: String, default: String): String =
+        runCatching {
+            Settings.Secure.getString(cr, key) ?: default
         }.getOrDefault(default)
 }
